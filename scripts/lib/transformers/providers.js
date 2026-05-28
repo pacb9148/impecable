@@ -24,6 +24,7 @@ export const PROVIDERS = {
     displayName: 'Claude Code',
     frontmatterFields: ['user-invocable', 'argument-hint', 'license', 'compatibility', 'metadata', 'allowed-tools'],
     agentFormat: 'claude-md',
+    emitHooks: 'claude',
   },
   gemini: {
     provider: 'gemini',
@@ -41,6 +42,8 @@ export const PROVIDERS = {
     includeVersion: false,
     writeOpenAIMetadata: true,
     agentFormat: 'codex-toml',
+    emitHooks: 'codex',
+    emitCodexPlugin: true,
   },
   agents: {
     provider: 'agents',
@@ -51,6 +54,7 @@ export const PROVIDERS = {
     frontmatterFields: [],
     includeVersion: false,
     writeOpenAIMetadata: true,
+    emitHooks: 'codex',
   },
   github: {
     provider: 'github',
