@@ -672,14 +672,18 @@ async function build() {
     }
   }
 
-  // Sync per-provider hooks/hooks.json to the project root (skipping the
+  // Sync per-provider hook manifests to the project root (skipping the
   // `.codex/` legacy bundle for the same reason skills are skipped above).
-  for (const { provider, configDir, emitHooks } of Object.values(PROVIDERS)) {
+  // Claude/Codex: `.claude/hooks/hooks.json`, `.agents/hooks/hooks.json`.
+  // Cursor: `.cursor/hooks.json` (flat file, not a hooks/ subdirectory).
+  for (const { provider, configDir, emitHooks, hooksManifestRel } of Object.values(PROVIDERS)) {
     if (!emitHooks || configDir === '.codex') continue;
-    const hooksSrc = path.join(DIST_DIR, provider, configDir, 'hooks');
-    const hooksDest = path.join(ROOT_DIR, configDir, 'hooks');
-    if (fs.existsSync(hooksDest)) fs.rmSync(hooksDest, { recursive: true, force: true });
-    if (fs.existsSync(hooksSrc)) copyDirSync(hooksSrc, hooksDest);
+    const hooksRel = hooksManifestRel || path.join('hooks', 'hooks.json');
+    const hooksSrc = path.join(DIST_DIR, provider, configDir, hooksRel);
+    const hooksDest = path.join(ROOT_DIR, configDir, hooksRel);
+    if (!fs.existsSync(hooksSrc)) continue;
+    fs.mkdirSync(path.dirname(hooksDest), { recursive: true });
+    fs.copyFileSync(hooksSrc, hooksDest);
   }
 
   // Remove deprecated skill stubs from local harness dirs. They exist
