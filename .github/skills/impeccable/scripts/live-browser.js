@@ -4113,7 +4113,7 @@
         const doc = parser.parseFromString(block, 'text/html');
         srcWrapper = doc.querySelector('[data-impeccable-variants="' + sessionId + '"]');
         if (!srcWrapper) {
-          console.error('[impeccable] Variant wrapper not found in source file.');
+          console.warn('[impeccable] Variant wrapper not found in source file.');
           return;
         }
 
@@ -4148,7 +4148,7 @@
           }
 
           if (!liveEl) {
-            console.error('[impeccable] Could not find original element in live DOM.');
+            console.warn('[impeccable] Could not find original element in live DOM.');
             return;
           }
 
@@ -5822,6 +5822,7 @@ void main() {
     // HMR hasn't cleaned up by then (keeps static-server flows working).
     const acceptedSessionId = currentSessionId;
     const acceptedVariant = visibleVariant;
+    const acceptedIsSourceShadow = acceptPayload.deferSourceWrite === true;
 
     state = 'SAVING';
     updateBarContent('saving');
@@ -5829,7 +5830,8 @@ void main() {
     sendEvent(acceptPayload, { throwOnError: true })
       .then(() => {
         markSessionHandled();
-        if (acceptPayload.deferSourceWrite) {
+        if (acceptedIsSourceShadow) {
+          commitAcceptedVariantToDom(acceptedSessionId, acceptedVariant);
           showToast('Accepted. Svelte source will sync when live mode exits.', 3500);
         }
         confirmAcceptAfterReceipt();
@@ -5848,43 +5850,51 @@ void main() {
 
     function scheduleAcceptCleanup() {
       setTimeout(function() {
-      hideBar();
-      hideHighlight();
-      stopScrollTracking();
-      if (variantObserver) { variantObserver.disconnect(); variantObserver = null; }
-      stopScrollLock();
-      clearScrollY();
-      clearSession();
-      selectedElement = null;
-      currentSessionId = null;
-      selectedAction = 'impeccable';
-      renderEditBadge('hidden');
-      state = 'PICKING';
-    }, 1800);
+        hideBar();
+        hideHighlight();
+        stopScrollTracking();
+        if (variantObserver) { variantObserver.disconnect(); variantObserver = null; }
+        stopScrollLock();
+        clearScrollY();
+        clearSession();
+        selectedElement = null;
+        currentSessionId = null;
+        selectedAction = 'impeccable';
+        renderEditBadge('hidden');
+        state = 'PICKING';
+      }, 1800);
 
-    // Static-server / no-HMR fallback: if the wrapper is still around 2s after
-    // the cleanup above, swap it out manually. By now React has either moved
-    // on or the app isn't React at all. Preserve the `data-impeccable-variant="N"`
-    // div (with display:contents) so @scope rules anchored to the variant
-    // attribute keep matching until reload replaces it with the carbonize block.
-    setTimeout(function() {
-      const wrapper = document.querySelector('[data-impeccable-variants="' + acceptedSessionId + '"]');
-      if (!wrapper) return;
-      const accepted = wrapper.querySelector('[data-impeccable-variant="' + acceptedVariant + '"]');
-      if (accepted && accepted.firstElementChild) {
-        const parent = wrapper.parentElement;
-        if (!parent) return;
-        const style = wrapper.querySelector('style[data-impeccable-css]');
-        if (style) {
-          const promotedStyle = style.cloneNode(true);
-          promotedStyle.setAttribute('data-impeccable-accepted-css', acceptedSessionId);
-          parent.insertBefore(promotedStyle, wrapper);
-        }
-        accepted.style.display = 'contents';
-        parent.replaceChild(accepted, wrapper);
-      }
+      // Static-server / no-HMR fallback: if the wrapper is still around 2s after
+      // the cleanup above, swap it out manually. By now React has either moved
+      // on or the app isn't React at all. Preserve the `data-impeccable-variant="N"`
+      // div (with display:contents) so @scope rules anchored to the variant
+      // attribute keep matching until reload replaces it with the carbonize block.
+      setTimeout(function() {
+        commitAcceptedVariantToDom(acceptedSessionId, acceptedVariant);
       }, 2000);
     }
+  }
+
+  function commitAcceptedVariantToDom(sessionId, variantId) {
+    const wrapper = document.querySelector('[data-impeccable-variants="' + sessionId + '"]');
+    if (!wrapper) return false;
+    const accepted = wrapper.querySelector('[data-impeccable-variant="' + variantId + '"]');
+    if (!accepted || !accepted.firstElementChild) return false;
+    const parent = wrapper.parentElement;
+    if (!parent) return false;
+
+    const style = wrapper.querySelector('style[data-impeccable-css]');
+    if (style && !document.querySelector('style[data-impeccable-accepted-css="' + sessionId + '"]')) {
+      const promotedStyle = style.cloneNode(true);
+      promotedStyle.setAttribute('data-impeccable-accepted-css', sessionId);
+      parent.insertBefore(promotedStyle, wrapper);
+    }
+
+    const committed = accepted.cloneNode(true);
+    committed.removeAttribute('hidden');
+    committed.style.display = 'contents';
+    parent.replaceChild(committed, wrapper);
+    return true;
   }
 
   function handleDiscard() {
