@@ -781,10 +781,12 @@ async function build() {
   // reads them directly from the GitHub repo at install time.
   const pluginRoot = path.join(ROOT_DIR, 'plugin');
   const pluginManifestDir = path.join(pluginRoot, '.claude-plugin');
+  const pluginCodexManifestDir = path.join(pluginRoot, '.codex-plugin');
   const pluginSkillsDir = path.join(pluginRoot, 'skills');
   const pluginAgentsDir = path.join(pluginRoot, 'agents');
   const pluginHooksDir = path.join(pluginRoot, 'hooks');
   if (fs.existsSync(pluginManifestDir)) fs.rmSync(pluginManifestDir, { recursive: true });
+  if (fs.existsSync(pluginCodexManifestDir)) fs.rmSync(pluginCodexManifestDir, { recursive: true });
   if (fs.existsSync(pluginSkillsDir)) fs.rmSync(pluginSkillsDir, { recursive: true });
   if (fs.existsSync(pluginAgentsDir)) fs.rmSync(pluginAgentsDir, { recursive: true });
   if (fs.existsSync(pluginHooksDir)) fs.rmSync(pluginHooksDir, { recursive: true });
@@ -831,19 +833,17 @@ async function build() {
 
   console.log('📦 Built Claude Code plugin subtree at ./plugin/');
 
-  // Build the Codex plugin subtree at ./.codex-plugin/. Net-new directory for
-  // v1; Codex auto-discovers `hooks/hooks.json` from the plugin root, so the
-  // manifest itself stays small. The matching hooks/ tree is the same one we
-  // already sync to .agents/hooks above, so we just write the manifest.
+  // Make the same ./plugin/ subtree installable by Codex too. The legacy
+  // marketplace already points at "./plugin"; Codex requires a manifest inside
+  // that plugin root and auto-discovers the existing hooks/hooks.json there.
   if (Object.values(PROVIDERS).some(p => p.emitCodexPlugin)) {
-    const codexPluginDir = path.join(ROOT_DIR, '.codex-plugin');
-    fs.mkdirSync(codexPluginDir, { recursive: true });
+    fs.mkdirSync(pluginCodexManifestDir, { recursive: true });
     const codexManifest = buildCodexPluginManifest(rootManifest);
     fs.writeFileSync(
-      path.join(codexPluginDir, 'plugin.json'),
+      path.join(pluginCodexManifestDir, 'plugin.json'),
       JSON.stringify(codexManifest, null, 2) + '\n',
     );
-    console.log('📦 Wrote Codex plugin manifest at ./.codex-plugin/plugin.json');
+    console.log('📦 Wrote Codex plugin manifest at ./plugin/.codex-plugin/plugin.json');
   }
 
   // Generate authoritative counts and validate references
