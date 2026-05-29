@@ -43,6 +43,10 @@ Thumbs.db
 .impeccable/live/sessions/
 .impeccable/live/annotations/
 .impeccable/live/cache/
+.impeccable/live/manual-edit-apply-transaction.json
+.impeccable/live/manual-edit-events.jsonl
+.impeccable/live/manual-edit-evidence/
+.impeccable/live/pending-manual-edits.json
 .impeccable/history/
 .impeccable/hook.cache.json
 .impeccable/hook.pending.json
@@ -99,9 +103,20 @@ site/public/js/generated/
 # time, and they enable clean submodule use. Run `bun run build` to refresh
 # them after editing skill/.
 #
-# Codex CLI consumes `.agents/skills/`; native custom agents live under
-# `.codex/agents/`. Keep only those agent definitions tracked.
+# Codex CLI consumes `.agents/skills/`; the asset-producer subagent now ships
+# nested inside that skill (agents/*.toml), auto-discovered on install, so
+# nothing under `.codex/` is tracked.
 .codex/*
-!.codex/agents/
-!.codex/agents/**
 .astro/
+
+# Local-only scratch for exploratory scripts, parked pages, and unused asset candidates.
+tmp/
+
+# Isolated ablation staging (impeccable-evals copies the built staged skill here
+# per rule, removes one rule, points a worker at it). Throwaway; never committed.
+.ablate-stage/
+
+# Local scratch from iterating on the OG card (weight comparisons, intermediate
+# PNGs, the old card backup). The canonical generator is `bun run og-image`
+# (scripts/generate-og-image.js); this dir is throwaway and safe to delete.
+.og-build/
