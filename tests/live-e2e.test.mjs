@@ -154,7 +154,7 @@ for (const { name, fixture } of fixtures) {
         fixture,
         browser,
         agent,
-        wrapTarget: agentMode === 'llm' ? wrapTargetFromPickedElement : undefined,
+        wrapTarget: wrapTargetFromPickedElement,
         log: (m) => t.diagnostic(m),
       });
 
@@ -166,6 +166,10 @@ for (const { name, fixture } of fixtures) {
       const domSelector = isInsert
         ? (insertCfg.expectSelector || '.inserted-strip')
         : pickSelector;
+      const variantContentSelector = isInsert
+        ? '[data-impeccable-variant="2"] .inserted-copy'
+        : '[data-impeccable-variant="2"] > :first-child';
+      let stateProbeBaseline = null;
 
       try {
         // 1. Handshake
@@ -185,6 +189,9 @@ for (const { name, fixture } of fixtures) {
         if (fixture.runtime.preActions) {
           t.diagnostic(`Running ${fixture.runtime.preActions.length} preAction(s)`);
           await runPreActions(page, fixture.runtime.preActions);
+          if (fixture.runtime.stateProbe) {
+            stateProbeBaseline = await assertStateProbe(page, fixture.runtime.stateProbe, 'after preActions');
+          }
         }
 
         // 3. Start generate — replace picks an element; insert places a placeholder.
@@ -231,6 +238,9 @@ for (const { name, fixture } of fixtures) {
           preActions: fixture.runtime.preActions,
           log: (m) => t.diagnostic(m),
         });
+        if (fixture.runtime.stateProbe) {
+          await assertStateProbe(page, fixture.runtime.stateProbe, 'after variants', { baseline: stateProbeBaseline });
+        }
 
         // 5. Source-side check: wrapper + style + variants are present
         const sourceFile = await locateSessionFile(tmp);
@@ -274,17 +284,14 @@ for (const { name, fixture } of fixtures) {
         const visible = await getVisibleVariant(page);
         assert.equal(visible, 2, 'variant 2 visible after one Next');
         if (agentMode === 'fake') {
-          const variantSel = isInsert
-            ? '[data-impeccable-variant="2"] .inserted-copy'
-            : '[data-impeccable-variant="2"] > h1';
           await page.waitForFunction((sel) => {
             const el = document.querySelector(sel);
             return el && getComputedStyle(el).fontWeight === '900';
-          }, variantSel, { timeout: 5_000 }).catch(() => {});
+          }, variantContentSelector, { timeout: 5_000 }).catch(() => {});
           const variantWeight = await page.evaluate((sel) => {
             const el = document.querySelector(sel);
             return el ? getComputedStyle(el).fontWeight : null;
-          }, variantSel);
+          }, variantContentSelector);
           assert.equal(
             variantWeight,
             '900',
@@ -295,6 +302,15 @@ for (const { name, fixture } of fixtures) {
         // 7. Accept variant 2
         t.diagnostic('Accepting variant 2');
         await clickAccept(page, { expectedVariant: 2 });
+        await waitForBarHidden(page);
+        if (fixture.runtime.stateProbe) {
+          await assertStateProbe(page, fixture.runtime.stateProbe, 'after accept', { baseline: stateProbeBaseline });
+        }
+        const sourceShadow = !!sourceShadowTargetFor(sourceFile);
+        if (sourceShadow && typeof session.stopLiveServer === 'function') {
+          t.diagnostic('Stopping live-server to flush deferred source-shadow accept');
+          session.stopLiveServer();
+        }
 
         // 8. Wait for live-accept + the agent's carbonize cleanup to land.
         //    File-side: wrapper, all variants, and carbonize markers gone;
@@ -312,10 +328,12 @@ for (const { name, fixture } of fixtures) {
             assert.match(final, new RegExp(insertCfg.assertAnchorContains), 'anchor section still in source');
           }
         } else {
+          const acceptedSourcePattern = fixture.runtime.acceptedSourcePattern
+            || '<h1[^>]*(class|className)="[^"]*\\bhero-title\\b[^"]*"';
           assert.match(
             final,
-            /<h1[^>]*(class|className)="[^"]*\bhero-title\b[^"]*"/,
-            'accepted h1 survives with hero-title class',
+            new RegExp(acceptedSourcePattern),
+            'accepted source element survives',
           );
         }
 
@@ -334,15 +352,16 @@ for (const { name, fixture } of fixtures) {
 
         // 9. DOM-side: at least one matching element, none inside any wrapper.
         await page.waitForFunction(
-          (sel) => {
+          ({ sel, allowVariantRoot }) => {
             const all = document.querySelectorAll(sel);
             if (all.length < 1) return false;
             for (const el of all) {
-              if (el.closest('[data-impeccable-variants],[data-impeccable-variant]')) return false;
+              if (el.closest('[data-impeccable-variants]')) return false;
+              if (!allowVariantRoot && el.closest('[data-impeccable-variant]')) return false;
             }
             return true;
           },
-          domSelector,
+          { sel: domSelector, allowVariantRoot: sourceShadow },
           { timeout: 20_000 },
         );
 
@@ -528,7 +547,9 @@ function wrapTargetFromPickedElement(event) {
   const tag = typeof element.tagName === 'string'
     ? element.tagName.trim().toLowerCase()
     : '';
-  const classes = typeof element.className === 'string'
+  const classes = Array.isArray(element.classes)
+    ? element.classes.filter(Boolean).join(' ')
+    : typeof element.className === 'string'
     ? element.className.trim().split(/\s+/).filter(Boolean).join(' ')
     : extractClassAttr(element.outerHTML);
   const elementId = typeof element.id === 'string' ? element.id.trim() : '';
@@ -537,6 +558,7 @@ function wrapTargetFromPickedElement(event) {
     tag: tag || 'h1',
     ...(classes ? { classes } : {}),
     ...(elementId ? { elementId } : {}),
+    ...(element.textContent ? { text: String(element.textContent).trim() } : {}),
   };
 }
 
@@ -861,6 +883,22 @@ async function clickPickToggle(page, selector) {
 async function waitForSourceClean(filePath, timeoutMs) {
   const start = Date.now();
   let last = '';
+  const shadowTarget = sourceShadowTargetFor(filePath);
+  if (shadowTarget) {
+    let handled = false;
+    while (Date.now() - start < timeoutMs) {
+      last = readFileSync(filePath, 'utf-8');
+      if (last.includes('source-shadow preview handled')) {
+        handled = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!handled) {
+      throw new Error(`source-shadow preview not handled after ${timeoutMs}ms — last contents:\n${last}`);
+    }
+    filePath = shadowTarget;
+  }
   while (Date.now() - start < timeoutMs) {
     last = readFileSync(filePath, 'utf-8');
     const dirty =
@@ -872,6 +910,62 @@ async function waitForSourceClean(filePath, timeoutMs) {
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error(`source not clean after ${timeoutMs}ms — last contents:\n${last}`);
+}
+
+function sourceShadowTargetFor(filePath) {
+  let body;
+  try { body = readFileSync(filePath, 'utf-8'); } catch { return null; }
+  if (!body.includes('data-impeccable-preview="source-shadow"')) return null;
+  const match = body.match(/\bdata-impeccable-source-file=(["'])(.*?)\1/);
+  if (!match) return null;
+  const root = filePath.includes('/.impeccable/')
+    ? filePath.slice(0, filePath.indexOf('/.impeccable/'))
+    : dirname(filePath);
+  return join(root, decodeHtmlAttr(match[2]));
+}
+
+function decodeHtmlAttr(value) {
+  return String(value || '')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+async function assertStateProbe(page, probe, label, { baseline = null } = {}) {
+  const snapshot = {};
+  if (probe.textSelector) {
+    const actual = await page.locator(probe.textSelector).first().textContent({ timeout: 5_000 });
+    snapshot.text = normalizeText(actual);
+    assert.equal(
+      snapshot.text,
+      normalizeText(probe.expectedText),
+      `stateProbe text ${label}`,
+    );
+  }
+  if (probe.windowProperty) {
+    const actual = await page.evaluate((prop) => window[prop], probe.windowProperty);
+    snapshot.windowValue = actual;
+    if (Object.hasOwn(probe, 'expectedWindowValue')) {
+      assert.equal(
+        actual,
+        probe.expectedWindowValue,
+        `stateProbe ${probe.windowProperty} ${label}`,
+      );
+    }
+    if (probe.expectWindowUnchanged && baseline) {
+      assert.equal(
+        actual,
+        baseline.windowValue,
+        `stateProbe ${probe.windowProperty} unchanged ${label}`,
+      );
+    }
+  }
+  return snapshot;
+}
+
+function normalizeText(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
 /**
